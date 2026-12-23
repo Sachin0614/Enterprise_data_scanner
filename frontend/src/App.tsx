@@ -1,366 +1,469 @@
-import { useCallback, useEffect, useState } from "react";
-import {
-  AlertCircle,
-  CheckCircle2,
-  FolderPlus,
-  Info,
-  RefreshCw,
-  X,
-} from "lucide-react";
-import { ApiError, apiClient } from "./api/client";
+import React, { useCallback, useEffect, useState } from "react";
+import { apiClient } from "./api/client";
+import { AddSourceModal } from "./components/AddSourceModal";
 import { AssetMetadataDrawer } from "./components/AssetMetadataDrawer";
-import { AssetsTable } from "./components/AssetsTable";
+import { AssetsTable, type AssetFilterState } from "./components/AssetsTable";
+import { DuplicatesPanel } from "./components/DuplicatesPanel";
+import { RecoveryPanel } from "./components/RecoveryPanel";
 import { ScanHistoryPanel } from "./components/ScanHistoryPanel";
 import { Sidebar, type NavTab } from "./components/Sidebar";
 import { SourcesPanel } from "./components/SourcesPanel";
 import { SummaryCards } from "./components/SummaryCards";
 import type {
   AssetInventorySummary,
-  AssetQueryParams,
   AssetSummaryResponse,
-  HealthResponse,
-  PaginatedResponse,
+  DuplicateGroupResponse,
+  RecoveryItemStatus,
+  RecoveryManifestItemResponse,
   ScanErrorResponse,
   ScanRunResponse,
   SourceResponse,
 } from "./types/api";
 
-interface ToastState {
-  type: "success" | "error" | "info";
-  message: string;
-}
+const PAGE_SIZE = 25;
 
-const DEFAULT_FILTERS: AssetQueryParams = {
-  search: "",
-  source_id: "",
-  category: "",
-  is_supported: "",
-  discovery_status: "",
-  page: 1,
-  page_size: 25,
-};
-
-export function App() {
-  const [activeTab, setActiveTab] = useState<NavTab>("assets");
-  const [health, setHealth] = useState<HealthResponse | null>(null);
-  const [healthError, setHealthError] = useState(false);
+export const App: React.FC = () => {
+  const [activeTab, setActiveTab] = useState<NavTab>("inventory");
+  const [selectedSourceId, setSelectedSourceId] = useState<string>("");
+  const [addModalOpen, setAddModalOpen] = useState(false);
+  const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
 
   const [sources, setSources] = useState<SourceResponse[]>([]);
   const [summary, setSummary] = useState<AssetInventorySummary | null>(null);
-  const [assetsPage, setAssetsPage] =
-    useState<PaginatedResponse<AssetSummaryResponse> | null>(null);
-  const [scans, setScans] = useState<ScanRunResponse[]>([]);
-  const [recentErrors, setRecentErrors] = useState<ScanErrorResponse[]>([]);
-  const [totalErrors, setTotalErrors] = useState(0);
+  const [summaryLoading, setSummaryLoading] = useState(false);
 
-  const [filters, setFilters] = useState<AssetQueryParams>(DEFAULT_FILTERS);
-  const [searchInput, setSearchInput] = useState("");
-  const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
+  // Inventory state
+  const [assets, setAssets] = useState<AssetSummaryResponse[]>([]);
+  const [assetsTotal, setAssetsTotal] = useState(0);
+  const [assetsPage, setAssetsPage] = useState(1);
+  const [assetsLoading, setAssetsLoading] = useState(false);
+  const [assetFilters, setAssetFilters] = useState<AssetFilterState>({
+    search: "",
+    category: "",
+    isSupported: "",
+    discoveryStatus: "",
+    triageStatus: "",
+  });
+
+  // Duplicates state
+  const [dupGroups, setDupGroups] = useState<DuplicateGroupResponse[]>([]);
+  const [dupTotal, setDupTotal] = useState(0);
+  const [dupPage, setDupPage] = useState(1);
+  const [dupLoading, setDupLoading] = useState(false);
+
+  // Recovery manifest state
+  const [recoveryItems, setRecoveryItems] = useState<
+    RecoveryManifestItemResponse[]
+  >([]);
+  const [recoveryTotal, setRecoveryTotal] = useState(0);
+  const [recoveryStatusFilter, setRecoveryStatusFilter] = useState("");
+  const [recoveryLoading, setRecoveryLoading] = useState(false);
+
+  // Scans state
+  const [scans, setScans] = useState<ScanRunResponse[]>([]);
+  const [scanErrors, setScanErrors] = useState<ScanErrorResponse[]>([]);
+  const [scansLoading, setScansLoading] = useState(false);
   const [scanningSourceId, setScanningSourceId] = useState<string | null>(null);
 
-  const [loadingGlobal, setLoadingGlobal] = useState(false);
-  const [loadingAssets, setLoadingAssets] = useState(false);
-  const [toast, setToast] = useState<ToastState | null>(null);
+  const [banner, setBanner] = useState<{
+    type: "info" | "error";
+    text: string;
+  } | null>(null);
 
-  const showToast = useCallback(
-    (type: ToastState["type"], message: string) => {
-      setToast({ type, message });
-    },
-    []
-  );
+  const sourceFilterParam = selectedSourceId || undefined;
 
-  useEffect(() => {
-    if (!toast) return;
-    const timer = window.setTimeout(() => setToast(null), 5000);
-    return () => window.clearTimeout(timer);
-  }, [toast]);
-
-  // Debounce search input before updating API query filters
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      setFilters((prev) => {
-        if ((prev.search ?? "") === searchInput) return prev;
-        return { ...prev, search: searchInput, page: 1 };
-      });
-    }, 250);
-    return () => window.clearTimeout(timer);
-  }, [searchInput]);
-
-  const fetchHealth = useCallback(async () => {
+  const loadSourcesAndSummary = useCallback(async () => {
+    setSummaryLoading(true);
     try {
-      const res = await apiClient.getHealth();
-      setHealth(res);
-      setHealthError(false);
-    } catch {
-      setHealth(null);
-      setHealthError(true);
-    }
-  }, []);
-
-  const fetchGlobalData = useCallback(async () => {
-    setLoadingGlobal(true);
-    try {
-      const [sourcesRes, summaryRes, scansRes, errorsRes] = await Promise.all([
+      const [srcList, sum] = await Promise.all([
         apiClient.listSources(),
-        apiClient.getInventorySummary(),
-        apiClient.listScans(undefined, 25, 0),
-        apiClient.listRecentErrors(undefined, 1, 25),
+        apiClient.getSummary(sourceFilterParam),
       ]);
-      setSources(sourcesRes);
-      setSummary(summaryRes);
-      setScans(scansRes);
-      setRecentErrors(errorsRes.items);
-      setTotalErrors(errorsRes.total);
-    } catch (err: unknown) {
-      showToast(
-        "error",
-        err instanceof ApiError
-          ? err.message
-          : "Unable to connect to the scanner API. Ensure FastAPI is running on port 8000."
-      );
+      setSources(srcList);
+      setSummary(sum);
+    } catch (err) {
+      setBanner({
+        type: "error",
+        text: err instanceof Error ? err.message : "Failed to load dashboard.",
+      });
     } finally {
-      setLoadingGlobal(false);
+      setSummaryLoading(false);
     }
-  }, [showToast]);
+  }, [sourceFilterParam]);
 
-  const fetchAssets = useCallback(
-    async (query: AssetQueryParams) => {
-      setLoadingAssets(true);
-      try {
-        const res = await apiClient.listAssets(query);
-        setAssetsPage(res);
-      } catch (err: unknown) {
-        showToast(
-          "error",
-          err instanceof ApiError ? err.message : "Failed to load assets."
-        );
-      } finally {
-        setLoadingAssets(false);
-      }
-    },
-    [showToast]
-  );
-
-  useEffect(() => {
-    void fetchHealth();
-    void fetchGlobalData();
-  }, [fetchHealth, fetchGlobalData]);
-
-  useEffect(() => {
-    void fetchAssets(filters);
-  }, [fetchAssets, filters]);
-
-  const handleRefreshAll = async () => {
-    await Promise.all([
-      fetchHealth(),
-      fetchGlobalData(),
-      fetchAssets(filters),
-    ]);
-  };
-
-  const handleSourceCreated = (source: SourceResponse) => {
-    showToast(
-      "success",
-      `Registered folder "${source.name}". Click "Scan Now" to discover assets.`
-    );
-    void fetchGlobalData();
-  };
-
-  const handleTriggerScan = async (source: SourceResponse) => {
-    setScanningSourceId(source.id);
+  const loadAssets = useCallback(async () => {
+    setAssetsLoading(true);
     try {
-      const run = await apiClient.triggerScan(source.id);
-      const errSuffix =
-        run.error_count > 0 ? ` (${run.error_count} path errors)` : "";
-      showToast(
-        run.error_count > 0 ? "info" : "success",
-        `Scan finished for "${source.name}": ${run.total_discovered} files discovered${errSuffix}.`
+      const res = await apiClient.listAssets({
+        search: assetFilters.search || undefined,
+        source_id: sourceFilterParam,
+        category: assetFilters.category || undefined,
+        is_supported:
+          assetFilters.isSupported === ""
+            ? undefined
+            : assetFilters.isSupported === "true",
+        discovery_status: assetFilters.discoveryStatus || undefined,
+        triage_status: assetFilters.triageStatus || undefined,
+        page: assetsPage,
+        page_size: PAGE_SIZE,
+      });
+      setAssets(res.items);
+      setAssetsTotal(res.total);
+    } catch (err) {
+      setBanner({
+        type: "error",
+        text: err instanceof Error ? err.message : "Failed to load assets.",
+      });
+    } finally {
+      setAssetsLoading(false);
+    }
+  }, [assetFilters, assetsPage, sourceFilterParam]);
+
+  const loadDuplicates = useCallback(async () => {
+    setDupLoading(true);
+    try {
+      const res = await apiClient.listDuplicateGroups(
+        sourceFilterParam,
+        dupPage,
+        20
       );
-      await Promise.all([fetchGlobalData(), fetchAssets(filters)]);
-    } catch (err: unknown) {
-      showToast(
-        "error",
-        err instanceof ApiError ? err.message : "Scan execution failed."
-      );
+      setDupGroups(res.items);
+      setDupTotal(res.total);
+    } catch (err) {
+      setBanner({
+        type: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Failed to load duplicate groups.",
+      });
+    } finally {
+      setDupLoading(false);
+    }
+  }, [dupPage, sourceFilterParam]);
+
+  const loadRecovery = useCallback(async () => {
+    setRecoveryLoading(true);
+    try {
+      const res = await apiClient.listRecoveryItems({
+        source_id: sourceFilterParam,
+        status: recoveryStatusFilter || undefined,
+        page: 1,
+        page_size: 100,
+      });
+      setRecoveryItems(res.items);
+      setRecoveryTotal(res.total);
+    } catch (err) {
+      setBanner({
+        type: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Failed to load recovery manifest.",
+      });
+    } finally {
+      setRecoveryLoading(false);
+    }
+  }, [recoveryStatusFilter, sourceFilterParam]);
+
+  const loadScans = useCallback(async () => {
+    setScansLoading(true);
+    try {
+      const [runList, errPage] = await Promise.all([
+        apiClient.listScans(sourceFilterParam, 25),
+        apiClient.listRecentErrors(sourceFilterParam, 1, 25),
+      ]);
+      setScans(runList);
+      setScanErrors(errPage.items);
+    } catch (err) {
+      setBanner({
+        type: "error",
+        text:
+          err instanceof Error ? err.message : "Failed to load scan history.",
+      });
+    } finally {
+      setScansLoading(false);
+    }
+  }, [sourceFilterParam]);
+
+  const refreshAll = useCallback(async () => {
+    await Promise.all([
+      loadSourcesAndSummary(),
+      loadAssets(),
+      loadDuplicates(),
+      loadRecovery(),
+      loadScans(),
+    ]);
+  }, [
+    loadSourcesAndSummary,
+    loadAssets,
+    loadDuplicates,
+    loadRecovery,
+    loadScans,
+  ]);
+
+  useEffect(() => {
+    loadSourcesAndSummary();
+  }, [loadSourcesAndSummary]);
+
+  useEffect(() => {
+    loadAssets();
+  }, [loadAssets]);
+
+  useEffect(() => {
+    if (activeTab === "duplicates") {
+      loadDuplicates();
+    } else if (activeTab === "recovery") {
+      loadRecovery();
+    } else if (activeTab === "scans") {
+      loadScans();
+    }
+  }, [activeTab, loadDuplicates, loadRecovery, loadScans]);
+
+  useEffect(() => {
+    // Keep recovery badge fresh on mount / source change
+    loadRecovery();
+  }, [loadRecovery]);
+
+  const handleScanSource = async (sourceId: string) => {
+    setScanningSourceId(sourceId);
+    setBanner(null);
+    try {
+      const run = await apiClient.triggerScan(sourceId);
+      setBanner({
+        type: "info",
+        text: `Scan finished (${run.status}): ${run.total_discovered.toLocaleString()} discovered, ${run.error_count} errors.`,
+      });
+      await refreshAll();
+    } catch (err) {
+      setBanner({
+        type: "error",
+        text: err instanceof Error ? err.message : "Scan failed.",
+      });
     } finally {
       setScanningSourceId(null);
     }
   };
 
-  const handleDeleteSource = async (source: SourceResponse) => {
+  const handleDeleteSource = async (sourceId: string) => {
+    setBanner(null);
     try {
-      await apiClient.deleteSource(source.id);
-      showToast(
-        "success",
-        `Removed "${source.name}" from the catalog. Files on disk were not touched.`
-      );
-      if (filters.source_id === source.id) {
-        setFilters((prev) => ({ ...prev, source_id: "", page: 1 }));
+      await apiClient.deleteSource(sourceId);
+      if (selectedSourceId === sourceId) {
+        setSelectedSourceId("");
       }
-      await Promise.all([fetchGlobalData(), fetchAssets(filters)]);
-    } catch (err: unknown) {
-      showToast(
-        "error",
-        err instanceof ApiError ? err.message : "Failed to remove source."
-      );
+      setBanner({ type: "info", text: "Source deleted successfully." });
+      await refreshAll();
+    } catch (err) {
+      setBanner({
+        type: "error",
+        text: err instanceof Error ? err.message : "Failed to delete source.",
+      });
     }
   };
 
-  const handleViewSourceAssets = (sourceId: string) => {
-    setFilters((prev) => ({ ...prev, source_id: sourceId, page: 1 }));
-    setActiveTab("assets");
+  const handleUpdateRecoveryStatus = async (
+    itemId: string,
+    status: RecoveryItemStatus
+  ) => {
+    try {
+      await apiClient.updateRecoveryItem(itemId, { status });
+      await loadRecovery();
+    } catch (err) {
+      setBanner({
+        type: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Failed to update recovery item.",
+      });
+    }
   };
 
-  const handleFilterChange = (next: Partial<AssetQueryParams>) => {
-    setFilters((prev) => ({ ...prev, ...next }));
-  };
-
-  const handleResetFilters = () => {
-    setSearchInput("");
-    setFilters(DEFAULT_FILTERS);
+  const handleDeleteRecoveryItem = async (itemId: string) => {
+    try {
+      await apiClient.deleteRecoveryItem(itemId);
+      await loadRecovery();
+    } catch (err) {
+      setBanner({
+        type: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Failed to remove recovery item.",
+      });
+    }
   };
 
   return (
-    <div className="flex min-h-screen bg-slate-50 text-slate-900">
+    <div className="min-h-screen bg-slate-100 text-slate-900 flex">
       <Sidebar
         activeTab={activeTab}
         onSelectTab={setActiveTab}
-        health={health}
-        healthError={healthError}
-        onRefreshHealth={() => void fetchHealth()}
         counts={{
-          assets: summary?.total_assets ?? 0,
           sources: sources.length,
-          errors: totalErrors,
+          flagged: summary?.flagged_assets ?? 0,
+          duplicates: summary?.duplicate_groups ?? 0,
+          recovery: recoveryTotal,
         }}
       />
 
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex items-center justify-between border-b border-slate-200 bg-white/95 px-6 py-4 backdrop-blur">
-          <div>
-            <h2 className="text-base font-semibold text-slate-900">
-              {activeTab === "assets"
-                ? "Asset Inventory"
-                : activeTab === "sources"
-                  ? "Data Sources"
-                  : "Scan History & Errors"}
-            </h2>
-            <p className="text-xs text-slate-500">
-              Enterprise Data Recovery & Scanning Engine · Local-First Console
-            </p>
+      <div className="flex-1 flex flex-col min-w-0">
+        <header className="bg-white border-b border-slate-200 px-6 py-4 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <label className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+              Scope
+            </label>
+            <select
+              value={selectedSourceId}
+              onChange={(e) => {
+                setSelectedSourceId(e.target.value);
+                setAssetsPage(1);
+                setDupPage(1);
+              }}
+              className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm bg-white font-medium"
+            >
+              <option value="">All Sources ({sources.length})</option>
+              {sources.map((src) => (
+                <option key={src.id} value={src.id}>
+                  {src.name} ({src.asset_count.toLocaleString()})
+                </option>
+              ))}
+            </select>
           </div>
 
           <div className="flex items-center gap-2">
-            {activeTab !== "sources" && (
-              <button
-                type="button"
-                onClick={() => setActiveTab("sources")}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
-              >
-                <FolderPlus className="h-3.5 w-3.5" />
-                Manage Folders
-              </button>
-            )}
             <button
               type="button"
-              onClick={() => void handleRefreshAll()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              onClick={() => refreshAll()}
+              className="px-3.5 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50"
             >
-              <RefreshCw
-                className={`h-3.5 w-3.5 ${
-                  loadingGlobal || loadingAssets ? "animate-spin" : ""
-                }`}
-              />
               Refresh
+            </button>
+            <button
+              type="button"
+              onClick={() => setAddModalOpen(true)}
+              className="px-3.5 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700"
+            >
+              + Add Source
             </button>
           </div>
         </header>
 
-        <main className="flex-1 space-y-6 p-6">
-          {toast && (
+        <main className="flex-1 p-6 space-y-6 max-w-7xl w-full mx-auto">
+          {banner && (
             <div
-              className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm shadow-sm ${
-                toast.type === "success"
-                  ? "border-emerald-200 bg-emerald-50 text-emerald-900"
-                  : toast.type === "error"
-                    ? "border-rose-200 bg-rose-50 text-rose-900"
-                    : "border-blue-200 bg-blue-50 text-blue-900"
+              className={`rounded-xl px-4 py-3 text-sm flex items-center justify-between border ${
+                banner.type === "error"
+                  ? "bg-rose-50 border-rose-200 text-rose-800"
+                  : "bg-indigo-50 border-indigo-200 text-indigo-900"
               }`}
             >
-              <div className="flex items-center gap-2.5">
-                {toast.type === "success" ? (
-                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
-                ) : toast.type === "error" ? (
-                  <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" />
-                ) : (
-                  <Info className="h-4 w-4 shrink-0 text-blue-600" />
-                )}
-                <span>{toast.message}</span>
-              </div>
+              <span>{banner.text}</span>
               <button
                 type="button"
-                onClick={() => setToast(null)}
-                className="rounded p-1 opacity-70 hover:bg-black/5 hover:opacity-100"
+                onClick={() => setBanner(null)}
+                className="text-xs font-semibold opacity-70 hover:opacity-100 ml-4"
               >
-                <X className="h-4 w-4" />
+                Dismiss
               </button>
             </div>
           )}
 
-          {activeTab === "assets" && (
-            <>
-              <SummaryCards summary={summary} loading={loadingGlobal} />
-              <AssetsTable
-                assets={assetsPage?.items ?? []}
-                total={assetsPage?.total ?? 0}
-                page={filters.page ?? 1}
-                pageSize={filters.page_size ?? 25}
-                loading={loadingAssets}
-                sources={sources}
-                filters={filters}
-                searchInput={searchInput}
-                onSearchInputChange={setSearchInput}
-                onFilterChange={handleFilterChange}
-                onResetFilters={handleResetFilters}
-                onPageChange={(nextPage) =>
-                  handleFilterChange({ page: nextPage })
-                }
-                onSelectAsset={(assetId) => setSelectedAssetId(assetId)}
-              />
-            </>
+          <SummaryCards summary={summary} loading={summaryLoading} />
+
+          {activeTab === "inventory" && (
+            <AssetsTable
+              items={assets}
+              total={assetsTotal}
+              page={assetsPage}
+              pageSize={PAGE_SIZE}
+              loading={assetsLoading}
+              filters={assetFilters}
+              onFiltersChange={(next) => {
+                setAssetFilters(next);
+                setAssetsPage(1);
+              }}
+              onPageChange={setAssetsPage}
+              onSelectAsset={setSelectedAssetId}
+            />
           )}
 
           {activeTab === "sources" && (
             <SourcesPanel
               sources={sources}
-              loading={loadingGlobal}
               scanningSourceId={scanningSourceId}
-              onRefresh={() => void fetchGlobalData()}
-              onSourceCreated={handleSourceCreated}
-              onTriggerScan={(src) => void handleTriggerScan(src)}
-              onDeleteSource={(src) => void handleDeleteSource(src)}
-              onViewSourceAssets={handleViewSourceAssets}
+              onAddSourceClick={() => setAddModalOpen(true)}
+              onScanSource={handleScanSource}
+              onDeleteSource={handleDeleteSource}
+              onSourceUpdated={() => {
+                setBanner({ type: "info", text: "Source rules updated." });
+                loadSourcesAndSummary();
+              }}
             />
           )}
 
-          {activeTab === "history" && (
+          {activeTab === "duplicates" && (
+            <DuplicatesPanel
+              groups={dupGroups}
+              total={dupTotal}
+              page={dupPage}
+              pageSize={20}
+              loading={dupLoading}
+              onPageChange={setDupPage}
+              onSelectAsset={setSelectedAssetId}
+            />
+          )}
+
+          {activeTab === "recovery" && (
+            <RecoveryPanel
+              items={recoveryItems}
+              total={recoveryTotal}
+              loading={recoveryLoading}
+              sourceIdFilter={selectedSourceId}
+              statusFilter={recoveryStatusFilter}
+              onStatusFilterChange={setRecoveryStatusFilter}
+              onUpdateStatus={handleUpdateRecoveryStatus}
+              onDeleteItem={handleDeleteRecoveryItem}
+            />
+          )}
+
+          {activeTab === "scans" && (
             <ScanHistoryPanel
               scans={scans}
-              recentErrors={recentErrors}
-              totalErrors={totalErrors}
-              loading={loadingGlobal}
-              onRefresh={() => void fetchGlobalData()}
+              errors={scanErrors}
+              loading={scansLoading}
             />
           )}
         </main>
       </div>
 
+      <AddSourceModal
+        open={addModalOpen}
+        onClose={() => setAddModalOpen(false)}
+        onCreated={async (created) => {
+          setBanner({
+            type: "info",
+            text: `Source "${created.name}" registered. Click Run Scan to index files.`,
+          });
+          await loadSourcesAndSummary();
+          setActiveTab("sources");
+        }}
+      />
+
       <AssetMetadataDrawer
         assetId={selectedAssetId}
         onClose={() => setSelectedAssetId(null)}
+        onTriageUpdated={() => {
+          loadAssets();
+          loadSourcesAndSummary();
+        }}
+        onQueuedForRecovery={() => {
+          loadRecovery();
+        }}
       />
     </div>
   );
-}
+};
 
 export default App;

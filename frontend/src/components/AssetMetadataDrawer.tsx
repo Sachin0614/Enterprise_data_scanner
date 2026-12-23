@@ -1,58 +1,72 @@
-import { useEffect, useState } from "react";
-import {
-  Check,
-  Copy,
-  Info,
-  Loader2,
-  ShieldAlert,
-  ShieldCheck,
-  X,
-} from "lucide-react";
-import { ApiError, apiClient } from "../api/client";
-import type { AssetDetailResponse } from "../types/api";
-import {
-  formatBytes,
-  formatDateTime,
-  getCategoryBadgeClass,
-  getStatusBadgeClass,
-} from "../utils/format";
+import React, { useEffect, useState } from "react";
+import { apiClient } from "../api/client";
+import type {
+  AssetDetailResponse,
+  RecoveryActionType,
+  TriageStatus,
+} from "../types/api";
+import { formatBytes, formatDate } from "../utils/format";
 
 interface AssetMetadataDrawerProps {
   assetId: string | null;
   onClose: () => void;
+  onTriageUpdated: () => void;
+  onQueuedForRecovery: () => void;
 }
 
-export function AssetMetadataDrawer({
+export const AssetMetadataDrawer: React.FC<AssetMetadataDrawerProps> = ({
   assetId,
   onClose,
-}: AssetMetadataDrawerProps) {
-  const [detail, setDetail] = useState<AssetDetailResponse | null>(null);
+  onTriageUpdated,
+  onQueuedForRecovery,
+}) => {
+  const [asset, setAsset] = useState<AssetDetailResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [copiedField, setCopiedField] = useState<string | null>(null);
+
+  const [triageStatus, setTriageStatus] = useState<TriageStatus>("healthy");
+  const [triageReason, setTriageReason] = useState("");
+  const [savingTriage, setSavingTriage] = useState(false);
+
+  const [actionType, setActionType] = useState<RecoveryActionType>("copy");
+  const [targetPath, setTargetPath] = useState("");
+  const [notes, setNotes] = useState("");
+  const [queueing, setQueueing] = useState(false);
+  const [feedback, setFeedback] = useState<string | null>(null);
 
   useEffect(() => {
     if (!assetId) {
-      setDetail(null);
-      setError(null);
+      setAsset(null);
       return;
     }
 
     let cancelled = false;
     setLoading(true);
     setError(null);
+    setFeedback(null);
 
     apiClient
       .getAssetDetail(assetId)
-      .then((data) => {
-        if (!cancelled) setDetail(data);
+      .then((detail) => {
+        if (cancelled) return;
+        setAsset(detail);
+        const validStatus = (
+          ["healthy", "flagged", "quarantined", "corrupted"].includes(
+            detail.triage_status
+          )
+            ? detail.triage_status
+            : "healthy"
+        ) as TriageStatus;
+        setTriageStatus(validStatus);
+        setTriageReason(detail.triage_reason ?? "");
+        setTargetPath(`E:\\Recovery\\${detail.name}`);
+        setNotes("");
       })
-      .catch((err: unknown) => {
-        if (!cancelled) {
-          setError(
-            err instanceof ApiError ? err.message : "Failed to load asset detail."
-          );
-        }
+      .catch((err) => {
+        if (cancelled) return;
+        setError(
+          err instanceof Error ? err.message : "Failed to load asset details."
+        );
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -63,265 +77,258 @@ export function AssetMetadataDrawer({
     };
   }, [assetId]);
 
-  useEffect(() => {
-    if (!assetId) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [assetId, onClose]);
-
   if (!assetId) return null;
 
-  const handleCopy = async (field: string, value: string) => {
+  const handleSaveTriage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!asset) return;
+    setSavingTriage(true);
+    setFeedback(null);
+    setError(null);
     try {
-      await navigator.clipboard.writeText(value);
-      setCopiedField(field);
-      window.setTimeout(() => setCopiedField(null), 1500);
-    } catch {
-      // Clipboard API may be unavailable in restricted contexts
+      const updated = await apiClient.updateAssetTriage(asset.id, {
+        triage_status: triageStatus,
+        triage_reason: triageReason.trim() || null,
+      });
+      setAsset(updated);
+      setFeedback("Triage status updated.");
+      onTriageUpdated();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update triage.");
+    } finally {
+      setSavingTriage(false);
     }
   };
 
-  const signatureMatch =
-    detail && typeof detail.metadata_json.signature_match === "boolean"
-      ? detail.metadata_json.signature_match
-      : null;
-
-  const classificationReason =
-    detail && typeof detail.metadata_json.classification_reason === "string"
-      ? detail.metadata_json.classification_reason
-      : null;
+  const handleAddToRecovery = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!asset) return;
+    if (!targetPath.trim()) {
+      setError("Target path is required to queue a recovery action.");
+      return;
+    }
+    setQueueing(true);
+    setFeedback(null);
+    setError(null);
+    try {
+      await apiClient.createRecoveryItem({
+        source_id: asset.source_id,
+        asset_id: asset.id,
+        action_type: actionType,
+        target_path: targetPath.trim(),
+        notes: notes.trim() || null,
+      });
+      setFeedback("Added to Recovery Queue.");
+      setNotes("");
+      onQueuedForRecovery();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to queue recovery item."
+      );
+    } finally {
+      setQueueing(false);
+    }
+  };
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/40 backdrop-blur-[1px]">
-      <div className="fixed inset-0" onClick={onClose} />
-      <div className="relative z-10 flex h-full w-full max-w-xl flex-col bg-white shadow-2xl">
-        <div className="flex items-start justify-between border-b border-slate-200 px-6 py-4">
-          <div className="min-w-0 pr-4">
-            <p className="text-xs font-semibold uppercase tracking-wide text-blue-600">
-              Asset Metadata Inspector
-            </p>
-            <h2 className="mt-0.5 truncate text-base font-semibold text-slate-900">
-              {detail?.name ?? "Loading asset..."}
+    <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/40">
+      <div className="w-full max-w-xl bg-white h-full shadow-2xl border-l border-slate-200 flex flex-col overflow-hidden">
+        <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">
+              Asset Inspector
             </h2>
+            <p className="text-xs text-slate-500">
+              Metadata, SHA-256 verification, triage &amp; recovery actions
+            </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+            className="px-3 py-1 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50"
           >
-            <X className="h-5 w-5" />
+            Close
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-6 py-5">
-          {loading ? (
-            <div className="flex flex-col items-center justify-center py-16 text-slate-500">
-              <Loader2 className="h-6 w-6 animate-spin text-blue-600" />
-              <p className="mt-2 text-sm">Loading metadata...</p>
-            </div>
-          ) : error ? (
-            <div className="rounded-lg border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700">
+        <div className="flex-1 overflow-y-auto p-6 space-y-6">
+          {loading && (
+            <p className="text-sm text-slate-500">Loading asset metadata…</p>
+          )}
+
+          {error && (
+            <div className="rounded-lg bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-sm text-rose-700">
               {error}
             </div>
-          ) : detail ? (
-            <div className="space-y-6">
-              <div className="flex flex-wrap items-center gap-2">
-                <span
-                  className={`inline-flex items-center rounded-md border px-2.5 py-1 text-xs font-medium capitalize ${getCategoryBadgeClass(
-                    detail.category
-                  )}`}
-                >
-                  {detail.category}
-                  {detail.extension ? ` (${detail.extension})` : ""}
-                </span>
-                <span
-                  className={`inline-flex items-center rounded-md border px-2.5 py-1 text-xs font-medium ${
-                    detail.is_supported
-                      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                      : "border-slate-200 bg-slate-100 text-slate-600"
-                  }`}
-                >
-                  {detail.is_supported ? "Supported" : "Unsupported"}
-                </span>
-                <span
-                  className={`inline-flex items-center rounded-full border px-2.5 py-1 text-xs font-medium capitalize ${getStatusBadgeClass(
-                    detail.discovery_status
-                  )}`}
-                >
-                  {detail.discovery_status}
-                </span>
-              </div>
+          )}
 
-              {signatureMatch !== null && (
-                <div
-                  className={`flex items-start gap-3 rounded-lg border p-3.5 text-xs ${
-                    signatureMatch
-                      ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                      : "border-amber-200 bg-amber-50 text-amber-900"
-                  }`}
-                >
-                  {signatureMatch ? (
-                    <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
-                  ) : (
-                    <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-                  )}
-                  <div>
-                    <p className="font-semibold">
-                      {signatureMatch
-                        ? "Magic-Byte Signature Verified"
-                        : "Signature Mismatch Detected"}
-                    </p>
-                    <p className="mt-0.5 opacity-90">
-                      {signatureMatch
-                        ? "File header bytes match the expected binary signature for this extension."
-                        : "File extension does not match its header magic bytes (possibly renamed, empty, or corrupted)."}
-                    </p>
-                  </div>
-                </div>
-              )}
+          {feedback && (
+            <div className="rounded-lg bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-sm text-emerald-700">
+              {feedback}
+            </div>
+          )}
 
-              {classificationReason && (
-                <div className="flex items-start gap-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
-                  <Info className="mt-0.5 h-4 w-4 shrink-0 text-slate-500" />
-                  <div>
-                    <span className="font-semibold text-slate-900">
-                      Classification Note:{" "}
-                    </span>
-                    {classificationReason}
-                  </div>
-                </div>
-              )}
-
-              <div className="space-y-3">
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                  Location & Identity
+          {asset && (
+            <>
+              <div className="space-y-2">
+                <h3 className="text-lg font-bold text-slate-900 break-words">
+                  {asset.name}
                 </h3>
-
-                <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-medium uppercase text-slate-500">
-                      Canonical Path
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => handleCopy("path", detail.canonical_path)}
-                      className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700"
-                    >
-                      {copiedField === "path" ? (
-                        <>
-                          <Check className="h-3.5 w-3.5" /> Copied
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="h-3.5 w-3.5" /> Copy
-                        </>
-                      )}
-                    </button>
-                  </div>
-                  <p className="mt-1 break-all font-mono text-xs text-slate-800">
-                    {detail.canonical_path}
-                  </p>
-                </div>
-
-                <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-medium uppercase text-slate-500">
-                      SHA-256 Metadata Fingerprint
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => handleCopy("fp", detail.fingerprint)}
-                      className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700"
-                    >
-                      {copiedField === "fp" ? (
-                        <>
-                          <Check className="h-3.5 w-3.5" /> Copied
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="h-3.5 w-3.5" /> Copy
-                        </>
-                      )}
-                    </button>
-                  </div>
-                  <p className="mt-1 break-all font-mono text-xs text-slate-700">
-                    {detail.fingerprint}
-                  </p>
-                </div>
+                <p className="text-xs font-mono text-slate-600 bg-slate-50 border border-slate-200 rounded-lg p-2.5 break-all">
+                  {asset.canonical_path}
+                </p>
               </div>
+
+              <dl className="grid grid-cols-2 gap-3 text-xs">
+                <div className="bg-slate-50 rounded-lg p-3 border border-slate-200">
+                  <dt className="text-slate-500">Source</dt>
+                  <dd className="font-semibold text-slate-900 mt-0.5">
+                    {asset.source_name}
+                  </dd>
+                </div>
+                <div className="bg-slate-50 rounded-lg p-3 border border-slate-200">
+                  <dt className="text-slate-500">Size</dt>
+                  <dd className="font-semibold text-slate-900 mt-0.5 font-mono">
+                    {formatBytes(asset.size_bytes)}
+                  </dd>
+                </div>
+                <div className="bg-slate-50 rounded-lg p-3 border border-slate-200">
+                  <dt className="text-slate-500">Category / MIME</dt>
+                  <dd className="font-semibold text-slate-900 mt-0.5 break-all">
+                    {asset.category} ({asset.mime_type})
+                  </dd>
+                </div>
+                <div className="bg-slate-50 rounded-lg p-3 border border-slate-200">
+                  <dt className="text-slate-500">Modified</dt>
+                  <dd className="font-semibold text-slate-900 mt-0.5">
+                    {formatDate(asset.source_modified_at)}
+                  </dd>
+                </div>
+                <div className="col-span-2 bg-slate-50 rounded-lg p-3 border border-slate-200">
+                  <dt className="text-slate-500">Content SHA-256</dt>
+                  <dd className="font-mono text-slate-800 mt-0.5 break-all">
+                    {asset.content_sha256 ?? "Not hashed (0 bytes or over cap)"}
+                  </dd>
+                </div>
+              </dl>
+
+              <form
+                onSubmit={handleSaveTriage}
+                className="rounded-xl border border-slate-200 p-4 space-y-3"
+              >
+                <h4 className="text-sm font-semibold text-slate-900">
+                  Triage Classification
+                </h4>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 mb-1">
+                      Status
+                    </label>
+                    <select
+                      value={triageStatus}
+                      onChange={(e) =>
+                        setTriageStatus(e.target.value as TriageStatus)
+                      }
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                    >
+                      <option value="healthy">Healthy</option>
+                      <option value="flagged">Flagged</option>
+                      <option value="corrupted">Corrupted</option>
+                      <option value="quarantined">Quarantined</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 mb-1">
+                      Reason / Notes
+                    </label>
+                    <input
+                      type="text"
+                      value={triageReason}
+                      onChange={(e) => setTriageReason(e.target.value)}
+                      placeholder="Optional triage note"
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    />
+                  </div>
+                </div>
+                <button
+                  type="submit"
+                  disabled={savingTriage}
+                  className="px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-50"
+                >
+                  {savingTriage ? "Updating…" : "Update Triage"}
+                </button>
+              </form>
+
+              <form
+                onSubmit={handleAddToRecovery}
+                className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-4 space-y-3"
+              >
+                <h4 className="text-sm font-semibold text-slate-900">
+                  Add to Recovery Manifest
+                </h4>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 mb-1">
+                      Action
+                    </label>
+                    <select
+                      value={actionType}
+                      onChange={(e) =>
+                        setActionType(e.target.value as RecoveryActionType)
+                      }
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                    >
+                      <option value="copy">Copy</option>
+                      <option value="quarantine">Quarantine</option>
+                      <option value="restore">Restore</option>
+                      <option value="verify">Verify</option>
+                    </select>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-medium text-slate-600 mb-1">
+                      Target Path
+                    </label>
+                    <input
+                      type="text"
+                      value={targetPath}
+                      onChange={(e) => setTargetPath(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono bg-white"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                    Notes (optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    placeholder="Reason for recovery or quarantine"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={queueing}
+                  className="px-4 py-2 rounded-lg bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700 disabled:opacity-50"
+                >
+                  {queueing ? "Adding…" : "+ Queue Recovery Action"}
+                </button>
+              </form>
 
               <div>
-                <h3 className="mb-3 text-xs font-semibold uppercase tracking-wide text-slate-500">
-                  File Properties
-                </h3>
-                <dl className="grid grid-cols-2 gap-3 rounded-lg border border-slate-200 bg-white p-4 text-xs">
-                  <div>
-                    <dt className="text-slate-500">Source</dt>
-                    <dd className="mt-0.5 font-medium text-slate-900">
-                      {detail.source_name}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-slate-500">Asset Type</dt>
-                    <dd className="mt-0.5 font-medium text-slate-900">
-                      {detail.asset_type}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-slate-500">Size</dt>
-                    <dd className="mt-0.5 font-medium text-slate-900">
-                      {formatBytes(detail.size_bytes)} (
-                      {detail.size_bytes.toLocaleString("en-IN")} B)
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-slate-500">MIME Type</dt>
-                    <dd className="mt-0.5 break-all font-medium text-slate-900">
-                      {detail.mime_type}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-slate-500">Source Created</dt>
-                    <dd className="mt-0.5 font-medium text-slate-900">
-                      {formatDateTime(detail.source_created_at)}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-slate-500">Source Modified</dt>
-                    <dd className="mt-0.5 font-medium text-slate-900">
-                      {formatDateTime(detail.source_modified_at)}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-slate-500">First Discovered</dt>
-                    <dd className="mt-0.5 font-medium text-slate-900">
-                      {formatDateTime(detail.discovered_at)}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-slate-500">Last Updated</dt>
-                    <dd className="mt-0.5 font-medium text-slate-900">
-                      {formatDateTime(detail.updated_at)}
-                    </dd>
-                  </div>
-                </dl>
-              </div>
-
-              <div>
-                <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2">
                   Raw Metadata JSON
-                </h3>
-                <pre className="overflow-x-auto rounded-lg border border-slate-200 bg-slate-900 p-4 font-mono text-xs text-slate-100">
-                  {JSON.stringify(detail.metadata_json, null, 2)}
+                </h4>
+                <pre className="text-xs font-mono bg-slate-900 text-slate-100 rounded-xl p-4 overflow-x-auto">
+                  {JSON.stringify(asset.metadata_json, null, 2)}
                 </pre>
               </div>
-            </div>
-          ) : null}
+            </>
+          )}
         </div>
       </div>
     </div>
   );
-}
+};

@@ -44,6 +44,9 @@ class DiscoveredAssetDTO:
     source_created_at: datetime | None
     source_modified_at: datetime | None
     fingerprint: str
+    content_sha256: str | None = None
+    triage_status: str = "healthy"
+    triage_reason: str | None = None
     discovery_status: str = "discovered"
     metadata_json: dict[str, Any] = field(default_factory=dict)
 

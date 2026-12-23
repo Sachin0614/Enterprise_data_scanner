@@ -1,11 +1,15 @@
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import ConflictError, NotFoundError, ValidationError
-from app.db.models import DataSource
+from app.db.models import DEFAULT_IGNORE_PATTERNS, DataSource
 from app.db.repositories import SourceRepository
 from app.engine.contracts import ConnectionValidationResult
 from app.engine.registry import connector_registry
-from app.schemas.source import SourceCreateRequest, SourceResponse
+from app.schemas.source import (
+    SourceCreateRequest,
+    SourceResponse,
+    SourceRulesUpdateRequest,
+)
 
 
 class SourceService:
@@ -31,15 +35,39 @@ class SourceService:
                 code="DUPLICATE_SOURCE",
             )
 
+        ignore_patterns = (
+            [p.strip() for p in payload.ignore_patterns if p.strip()]
+            if payload.ignore_patterns is not None
+            else list(DEFAULT_IGNORE_PATTERNS)
+        )
+
         source = DataSource(
             name=payload.name.strip(),
             source_type=payload.source_type,
             normalized_location=validation.normalized_location,
             config_json={"root_path": validation.normalized_location},
+            ignore_patterns_json=ignore_patterns,
+            max_depth=payload.max_depth,
+            max_file_size_bytes=payload.max_file_size_bytes,
             status="active",
         )
         created = self.repo.create(source)
         return self._to_response(created, asset_count=0)
+
+    def update_rules(self, source_id: str, payload: SourceRulesUpdateRequest) -> SourceResponse:
+        source = self.repo.get_by_id(source_id)
+        if not source:
+            raise NotFoundError(f"Data source '{source_id}' not found.")
+
+        cleaned_patterns = [p.strip() for p in payload.ignore_patterns if p.strip()]
+        updated = self.repo.update_rules(
+            source,
+            ignore_patterns=cleaned_patterns,
+            max_depth=payload.max_depth,
+            max_file_size_bytes=payload.max_file_size_bytes,
+        )
+        counts = self.repo.get_asset_counts_by_source()
+        return self._to_response(updated, asset_count=counts.get(updated.id, 0))
 
     def list_sources(self, source_type: str | None = None) -> list[SourceResponse]:
         sources = self.repo.list_all(source_type=source_type)
@@ -67,6 +95,9 @@ class SourceService:
             source_type=source.source_type,
             normalized_location=source.normalized_location,
             config_json=source.config_json,
+            ignore_patterns_json=list(source.ignore_patterns_json or []),
+            max_depth=source.max_depth,
+            max_file_size_bytes=source.max_file_size_bytes,
             status=source.status,
             asset_count=asset_count,
             last_scanned_at=source.last_scanned_at,

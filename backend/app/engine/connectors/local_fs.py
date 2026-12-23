@@ -1,5 +1,6 @@
 from collections.abc import Iterator
 from datetime import datetime, timezone
+import fnmatch
 import hashlib
 import os
 from pathlib import Path
@@ -8,10 +9,14 @@ from typing import Any
 from app.engine.classifier import FileTypeClassifier
 from app.engine.connectors.base import BaseSourceConnector
 from app.engine.contracts import (
+    ClassificationResult,
     ConnectionValidationResult,
     DiscoveredAssetDTO,
     DiscoveryErrorDTO,
 )
+
+HASH_CHUNK_SIZE = 65536
+DEFAULT_MAX_HASH_SIZE_BYTES = 100 * 1024 * 1024  # 100 MB cap for streaming SHA-256
 
 
 def _to_os_path(path_str: str) -> str:
@@ -42,9 +47,51 @@ def _timestamp_to_utc(ts: float | None) -> datetime | None:
 
 
 def _compute_fingerprint(canonical_path: str, size_bytes: int, mtime_ns: int) -> str:
-    """Fast metadata-based fingerprint used for Phase 4 incremental change checks."""
+    """Fast metadata-based fingerprint used for incremental change checks."""
     raw = f"{canonical_path}|{size_bytes}|{mtime_ns}".encode("utf-8", errors="replace")
     return hashlib.sha256(raw).hexdigest()[:32]
+
+
+def _compute_sha256(os_file_path: str) -> str | None:
+    """Streaming SHA-256 content hash using 64 KB chunks."""
+    digest = hashlib.sha256()
+    try:
+        with open(os_file_path, "rb") as fh:
+            while chunk := fh.read(HASH_CHUNK_SIZE):
+                digest.update(chunk)
+        return digest.hexdigest()
+    except OSError:
+        return None
+
+
+def _matches_ignore(name: str, rel_path: str, patterns: list[str]) -> bool:
+    if not patterns:
+        return False
+    name_lower = name.lower()
+    norm_rel = rel_path.replace("\\", "/").lower()
+    parts = norm_rel.split("/")
+    for raw_pattern in patterns:
+        pattern = str(raw_pattern).strip().lower()
+        if not pattern:
+            continue
+        if fnmatch.fnmatchcase(name_lower, pattern) or fnmatch.fnmatchcase(norm_rel, pattern):
+            return True
+        if any(fnmatch.fnmatchcase(part, pattern) for part in parts):
+            return True
+    return False
+
+
+def _evaluate_triage(
+    size_bytes: int,
+    classification: ClassificationResult,
+) -> tuple[str, str | None]:
+    if size_bytes == 0:
+        return "flagged", "Empty file (0 bytes)"
+    if classification.is_supported and classification.signature_match is False:
+        return "corrupted", classification.signature_note or "File header signature mismatch"
+    if classification.is_temp_lock:
+        return "flagged", classification.signature_note or "Temporary Office lock file"
+    return "healthy", None
 
 
 class LocalFilesystemConnector(BaseSourceConnector):
@@ -123,12 +170,21 @@ class LocalFilesystemConnector(BaseSourceConnector):
             return
 
         root_display = validation.normalized_location
-        stack: list[str] = [root_display]
+        ignore_patterns: list[str] = list(config.get("ignore_patterns") or [])
+        max_depth: int | None = config.get("max_depth")
+        max_file_size_bytes: int | None = config.get("max_file_size_bytes")
+        compute_hashes: bool = bool(config.get("compute_hashes", True))
+        hash_size_limit: int = int(
+            config.get("max_hash_size_bytes") or DEFAULT_MAX_HASH_SIZE_BYTES
+        )
+
+        # Stack holds (directory_path, current_depth)
+        stack: list[tuple[str, int]] = [(root_display, 0)]
         visited_realpaths: set[str] = set()
         visited_inodes: set[tuple[int, int]] = set()
 
         while stack:
-            current_display = stack.pop()
+            current_display, current_depth = stack.pop()
             current_os = _to_os_path(current_display)
 
             # Loop detection for symlinks and NTFS directory junctions
@@ -170,15 +226,25 @@ class LocalFilesystemConnector(BaseSourceConnector):
 
             try:
                 with os.scandir(current_os) as entries:
-                    subdirs: list[str] = []
+                    subdirs: list[tuple[str, int]] = []
                     for entry in entries:
                         entry_display = _to_display_path(entry.path)
                         entry_os = _to_os_path(entry_display)
 
                         try:
+                            rel_path = os.path.relpath(entry_display, root_display)
+                        except ValueError:
+                            rel_path = entry.name
+
+                        if _matches_ignore(entry.name, rel_path, ignore_patterns):
+                            continue
+
+                        try:
                             is_symlink = entry.is_symlink()
                             if entry.is_dir(follow_symlinks=True):
-                                subdirs.append(entry_display)
+                                next_depth = current_depth + 1
+                                if max_depth is None or next_depth <= max_depth:
+                                    subdirs.append((entry_display, next_depth))
                                 continue
 
                             if not entry.is_file(follow_symlinks=True):
@@ -207,16 +273,22 @@ class LocalFilesystemConnector(BaseSourceConnector):
                             )
                             continue
 
+                        if max_file_size_bytes is not None and st.st_size > max_file_size_bytes:
+                            continue
+
                         classification = self.classifier.classify(
                             file_name=entry.name,
                             os_file_path=entry_os,
                             size_bytes=st.st_size,
                         )
 
-                        try:
-                            rel_path = os.path.relpath(entry_display, root_display)
-                        except ValueError:
-                            rel_path = entry.name
+                        content_sha256: str | None = None
+                        if compute_hashes and 0 < st.st_size <= hash_size_limit:
+                            content_sha256 = _compute_sha256(entry_os)
+
+                        triage_status, triage_reason = _evaluate_triage(
+                            st.st_size, classification
+                        )
 
                         metadata: dict[str, Any] = {
                             "parent_directory": current_display,
@@ -226,6 +298,7 @@ class LocalFilesystemConnector(BaseSourceConnector):
                             "is_legacy_format": classification.is_legacy_format,
                             "signature_match": classification.signature_match,
                             "signature_note": classification.signature_note,
+                            "hashed": content_sha256 is not None,
                             "extraction_phase_status": (
                                 "pending_phase_2_3_extraction"
                                 if classification.is_supported
@@ -248,13 +321,16 @@ class LocalFilesystemConnector(BaseSourceConnector):
                             fingerprint=_compute_fingerprint(
                                 entry_display, st.st_size, st.st_mtime_ns
                             ),
+                            content_sha256=content_sha256,
+                            triage_status=triage_status,
+                            triage_reason=triage_reason,
                             discovery_status="discovered",
                             metadata_json=metadata,
                         )
 
                     # Push in reverse sorted order for deterministic depth-first traversal
-                    for subdir in sorted(subdirs, reverse=True):
-                        stack.append(subdir)
+                    for subdir, depth in sorted(subdirs, key=lambda item: item[0], reverse=True):
+                        stack.append((subdir, depth))
 
             except PermissionError as exc:
                 yield DiscoveryErrorDTO(

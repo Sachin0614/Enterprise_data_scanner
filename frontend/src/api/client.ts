@@ -1,188 +1,194 @@
 import type {
   AssetDetailResponse,
   AssetInventorySummary,
-  AssetQueryParams,
   AssetSummaryResponse,
+  AssetTriageUpdateRequest,
+  DuplicateGroupResponse,
   HealthResponse,
   PaginatedResponse,
+  RecoveryManifestCreateRequest,
+  RecoveryManifestItemResponse,
+  RecoveryManifestUpdateRequest,
   ScanErrorResponse,
   ScanRunResponse,
   SourceCreateRequest,
   SourceResponse,
-  SourceValidateRequest,
+  SourceRulesUpdateRequest,
   SourceValidationResponse,
 } from "../types/api";
 
-const API_BASE = "/api/v1";
+const rawBase = (
+  import.meta.env.VITE_API_BASE_URL ?? "http://127.0.0.1:8000/api/v1"
+)
+  .trim()
+  .replace(/\/+$/, "");
 
-export class ApiError extends Error {
-  status: number;
-  code?: string;
+export const API_BASE_URL = rawBase.endsWith("/api/v1")
+  ? rawBase
+  : `${rawBase}/api/v1`;
 
-  constructor(message: string, status: number, code?: string) {
-    super(message);
-    this.name = "ApiError";
-    this.status = status;
-    this.code = code;
-  }
-}
-
-async function request<T>(path: string, options?: RequestInit): Promise<T> {
-  const headers = new Headers(options?.headers);
-  if (options?.body && !headers.has("Content-Type")) {
-    headers.set("Content-Type", "application/json");
-  }
-
-  const response = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers,
-  });
-
-  if (response.status === 204) {
-    return undefined as T;
-  }
-
-  const contentType = response.headers.get("content-type") ?? "";
-  const isJson = contentType.includes("application/json");
-  const body: unknown = isJson ? await response.json() : await response.text();
-
-  if (!response.ok) {
-    let message = `Request failed with status ${response.status}`;
-    let code: string | undefined;
-
-    if (typeof body === "object" && body !== null) {
-      const record = body as Record<string, unknown>;
-      if (typeof record.error === "object" && record.error !== null) {
-        const errObj = record.error as Record<string, unknown>;
-        if (typeof errObj.message === "string") message = errObj.message;
-        if (typeof errObj.code === "string") code = errObj.code;
-      } else if (typeof record.detail === "string") {
-        message = record.detail;
-      } else if (typeof record.message === "string") {
-        message = record.message;
-      }
-    } else if (typeof body === "string" && body.trim()) {
-      message = body;
-    }
-
-    throw new ApiError(message, response.status, code);
-  }
-
-  return body as T;
-}
-
-function toQueryString(
-  params: Record<string, string | number | boolean | undefined>
-): string {
+function buildQuery(params: Record<string, string | number | boolean | undefined | null>): string {
   const qs = new URLSearchParams();
-  for (const [key, value] of Object.entries(params)) {
-    if (value !== undefined && value !== "") {
-      qs.set(key, String(value));
+  for (const [key, val] of Object.entries(params)) {
+    if (val !== undefined && val !== null && val !== "") {
+      qs.set(key, String(val));
     }
   }
   const str = qs.toString();
   return str ? `?${str}` : "";
 }
 
-export const apiClient = {
-  getHealth(): Promise<HealthResponse> {
-    return request<HealthResponse>("/health");
-  },
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${API_BASE_URL}${path}`, {
+    ...init,
+    headers: {
+      "Content-Type": "application/json",
+      ...(init?.headers ?? {}),
+    },
+  });
 
-  validateSource(
-    payload: SourceValidateRequest
-  ): Promise<SourceValidationResponse> {
-    return request<SourceValidationResponse>("/sources/validate", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    });
-  },
-
-  createSource(payload: SourceCreateRequest): Promise<SourceResponse> {
-    return request<SourceResponse>("/sources", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    });
-  },
-
-  listSources(sourceType?: string): Promise<SourceResponse[]> {
-    const qs = toQueryString({ source_type: sourceType });
-    return request<SourceResponse[]>(`/sources${qs}`);
-  },
-
-  deleteSource(sourceId: string): Promise<void> {
-    return request<void>(`/sources/${encodeURIComponent(sourceId)}`, {
-      method: "DELETE",
-    });
-  },
-
-  triggerScan(sourceId: string): Promise<ScanRunResponse> {
-    return request<ScanRunResponse>(
-      `/sources/${encodeURIComponent(sourceId)}/scan`,
-      {
-        method: "POST",
+  if (!res.ok) {
+    let message = `Request failed (${res.status})`;
+    try {
+      const data = await res.json();
+      if (typeof data?.detail === "string") {
+        message = data.detail;
+      } else if (typeof data?.message === "string") {
+        message = data.message;
+      } else if (typeof data?.error?.message === "string") {
+        message = data.error.message;
       }
-    );
-  },
+    } catch {
+      // ignore parse failure
+    }
+    throw new Error(message);
+  }
 
-  listScans(
-    sourceId?: string,
-    limit = 25,
-    offset = 0
-  ): Promise<ScanRunResponse[]> {
-    const qs = toQueryString({ source_id: sourceId, limit, offset });
-    return request<ScanRunResponse[]>(`/scans${qs}`);
-  },
+  if (res.status === 204) {
+    return undefined as T;
+  }
+  return (await res.json()) as T;
+}
 
-  listRecentErrors(
-    sourceId?: string,
-    page = 1,
-    pageSize = 25
-  ): Promise<PaginatedResponse<ScanErrorResponse>> {
-    const qs = toQueryString({
-      source_id: sourceId,
-      page,
-      page_size: pageSize,
-    });
-    return request<PaginatedResponse<ScanErrorResponse>>(
-      `/scans/errors/recent${qs}`
-    );
-  },
+export const apiClient = {
+  getHealth: () => request<HealthResponse>("/health"),
 
-  getScanErrors(
-    scanId: string,
-    page = 1,
-    pageSize = 50
-  ): Promise<PaginatedResponse<ScanErrorResponse>> {
-    const qs = toQueryString({ page, page_size: pageSize });
-    return request<PaginatedResponse<ScanErrorResponse>>(
-      `/scans/${encodeURIComponent(scanId)}/errors${qs}`
-    );
-  },
+  // Sources
+  validateSource: (root_path: string) =>
+    request<SourceValidationResponse>("/sources/validate", {
+      method: "POST",
+      body: JSON.stringify({ source_type: "local_folder", root_path }),
+    }),
 
-  getInventorySummary(sourceId?: string): Promise<AssetInventorySummary> {
-    const qs = toQueryString({ source_id: sourceId });
-    return request<AssetInventorySummary>(`/assets/summary${qs}`);
-  },
+  listSources: () => request<SourceResponse[]>("/sources"),
 
-  listAssets(
-    params: AssetQueryParams = {}
-  ): Promise<PaginatedResponse<AssetSummaryResponse>> {
-    const qs = toQueryString({
-      search: params.search?.trim() || undefined,
-      source_id: params.source_id || undefined,
-      category: params.category || undefined,
-      is_supported: params.is_supported === "" ? undefined : params.is_supported,
-      discovery_status: params.discovery_status || undefined,
-      page: params.page ?? 1,
-      page_size: params.page_size ?? 25,
-    });
-    return request<PaginatedResponse<AssetSummaryResponse>>(`/assets${qs}`);
-  },
+  createSource: (payload: SourceCreateRequest) =>
+    request<SourceResponse>("/sources", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 
-  getAssetDetail(assetId: string): Promise<AssetDetailResponse> {
-    return request<AssetDetailResponse>(
-      `/assets/${encodeURIComponent(assetId)}`
-    );
-  },
+  updateSourceRules: (sourceId: string, payload: SourceRulesUpdateRequest) =>
+    request<SourceResponse>(`/sources/${sourceId}/rules`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+
+  deleteSource: (sourceId: string) =>
+    request<void>(`/sources/${sourceId}`, { method: "DELETE" }),
+
+  triggerScan: (sourceId: string) =>
+    request<ScanRunResponse>(`/sources/${sourceId}/scan`, { method: "POST" }),
+
+  // Scans
+  listScans: (sourceId?: string, limit = 25) =>
+    request<ScanRunResponse[]>(
+      `/scans${buildQuery({ source_id: sourceId, limit })}`
+    ),
+
+  listRecentErrors: (sourceId?: string, page = 1, pageSize = 25) =>
+    request<PaginatedResponse<ScanErrorResponse>>(
+      `/scans/errors/recent${buildQuery({
+        source_id: sourceId,
+        page,
+        page_size: pageSize,
+      })}`
+    ),
+
+  // Assets & Triage
+  getSummary: (sourceId?: string) =>
+    request<AssetInventorySummary>(
+      `/assets/summary${buildQuery({ source_id: sourceId })}`
+    ),
+
+  listAssets: (params: {
+    search?: string;
+    source_id?: string;
+    category?: string;
+    is_supported?: boolean;
+    discovery_status?: string;
+    triage_status?: string;
+    content_sha256?: string;
+    page?: number;
+    page_size?: number;
+  }) =>
+    request<PaginatedResponse<AssetSummaryResponse>>(
+      `/assets${buildQuery(params)}`
+    ),
+
+  getAssetDetail: (assetId: string) =>
+    request<AssetDetailResponse>(`/assets/${assetId}`),
+
+  updateAssetTriage: (assetId: string, payload: AssetTriageUpdateRequest) =>
+    request<AssetDetailResponse>(`/assets/${assetId}/triage`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+
+  listDuplicateGroups: (sourceId?: string, page = 1, pageSize = 20) =>
+    request<PaginatedResponse<DuplicateGroupResponse>>(
+      `/assets/duplicates${buildQuery({
+        source_id: sourceId,
+        page,
+        page_size: pageSize,
+      })}`
+    ),
+
+  // Recovery Manifest
+  listRecoveryItems: (params: {
+    source_id?: string;
+    status?: string;
+    page?: number;
+    page_size?: number;
+  }) =>
+    request<PaginatedResponse<RecoveryManifestItemResponse>>(
+      `/recovery${buildQuery(params)}`
+    ),
+
+  createRecoveryItem: (payload: RecoveryManifestCreateRequest) =>
+    request<RecoveryManifestItemResponse>("/recovery", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  updateRecoveryItem: (
+    itemId: string,
+    payload: RecoveryManifestUpdateRequest
+  ) =>
+    request<RecoveryManifestItemResponse>(`/recovery/${itemId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+
+  deleteRecoveryItem: (itemId: string) =>
+    request<void>(`/recovery/${itemId}`, { method: "DELETE" }),
+
+  getRecoveryExportUrl: (
+    format: "csv" | "json",
+    params?: { source_id?: string; status?: string }
+  ) =>
+    `${API_BASE_URL}/recovery/export/${format}${buildQuery({
+      source_id: params?.source_id,
+      status: params?.status,
+    })}`,
 };

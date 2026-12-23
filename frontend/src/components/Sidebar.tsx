@@ -1,165 +1,100 @@
-import {
-  Activity,
-  Database,
-  FolderOpen,
-  History,
-  RefreshCw,
-  ShieldCheck,
-} from "lucide-react";
-import type { HealthResponse } from "../types/api";
+import React from "react";
 
-export type NavTab = "assets" | "sources" | "history";
+export type NavTab =
+  | "inventory"
+  | "sources"
+  | "duplicates"
+  | "recovery"
+  | "scans";
 
 interface SidebarProps {
   activeTab: NavTab;
   onSelectTab: (tab: NavTab) => void;
-  health: HealthResponse | null;
-  healthError: boolean;
-  onRefreshHealth: () => void;
   counts: {
-    assets: number;
     sources: number;
-    errors: number;
+    flagged: number;
+    duplicates: number;
+    recovery: number;
   };
 }
 
-export function Sidebar({
+const NAV_ITEMS: { id: NavTab; label: string; subtitle: string }[] = [
+  { id: "inventory", label: "Asset Inventory", subtitle: "Files & triage" },
+  { id: "sources", label: "Sources & Rules", subtitle: "Folders & ignores" },
+  { id: "duplicates", label: "Duplicates", subtitle: "SHA-256 matches" },
+  { id: "recovery", label: "Recovery Queue", subtitle: "Manifest & export" },
+  { id: "scans", label: "Scan History", subtitle: "Runs & errors" },
+];
+
+export const Sidebar: React.FC<SidebarProps> = ({
   activeTab,
   onSelectTab,
-  health,
-  healthError,
-  onRefreshHealth,
   counts,
-}: SidebarProps) {
-  const navItems: Array<{
-    id: NavTab;
-    label: string;
-    icon: typeof Database;
-    badge?: number;
-    badgeAlert?: boolean;
-  }> = [
-    {
-      id: "assets",
-      label: "Asset Inventory",
-      icon: Database,
-      badge: counts.assets,
-    },
-    {
-      id: "sources",
-      label: "Data Sources",
-      icon: FolderOpen,
-      badge: counts.sources,
-    },
-    {
-      id: "history",
-      label: "Scan History & Errors",
-      icon: History,
-      badge: counts.errors,
-      badgeAlert: counts.errors > 0,
-    },
-  ];
-
-  const isHealthy = !healthError && health?.status === "ok";
+}) => {
+  const getBadge = (id: NavTab): number | null => {
+    if (id === "sources") return counts.sources;
+    if (id === "inventory" && counts.flagged > 0) return counts.flagged;
+    if (id === "duplicates" && counts.duplicates > 0) return counts.duplicates;
+    if (id === "recovery" && counts.recovery > 0) return counts.recovery;
+    return null;
+  };
 
   return (
-    <aside className="flex w-64 shrink-0 flex-col border-r border-slate-200 bg-white">
-      <div className="border-b border-slate-200 px-5 py-5">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-600 text-white shadow-sm">
-            <ShieldCheck className="h-5 w-5" />
-          </div>
-          <div>
-            <h1 className="text-sm font-semibold tracking-tight text-slate-900">
-              Data Scanner
-            </h1>
-            <p className="text-xs text-slate-500">Phase 1 · Read-Only</p>
-          </div>
+    <aside className="w-64 shrink-0 border-r border-slate-200 bg-slate-900 text-slate-100 flex flex-col">
+      <div className="px-5 py-5 border-b border-slate-800">
+        <div className="text-xs font-semibold uppercase tracking-wider text-indigo-400">
+          Phase 2 Engine
         </div>
+        <h1 className="text-lg font-bold tracking-tight mt-0.5">
+          Enterprise Scanner
+        </h1>
+        <p className="text-xs text-slate-400 mt-1">
+          Discovery, Hashing &amp; Recovery
+        </p>
       </div>
 
-      <nav className="flex-1 space-y-1 p-3">
-        <p className="px-3 pb-1.5 pt-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-          Workspace
-        </p>
-        {navItems.map((item) => {
-          const Icon = item.icon;
+      <nav className="flex-1 p-3 space-y-1">
+        {NAV_ITEMS.map((item) => {
           const isActive = activeTab === item.id;
+          const badge = getBadge(item.id);
           return (
             <button
               key={item.id}
               type="button"
               onClick={() => onSelectTab(item.id)}
-              className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-sm font-medium transition-colors ${
+              className={`w-full text-left px-3.5 py-2.5 rounded-lg transition flex items-center justify-between ${
                 isActive
-                  ? "bg-blue-50 text-blue-700"
-                  : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                  ? "bg-indigo-600 text-white shadow-sm"
+                  : "text-slate-300 hover:bg-slate-800 hover:text-white"
               }`}
             >
-              <span className="flex items-center gap-2.5">
-                <Icon
-                  className={`h-4 w-4 ${
-                    isActive ? "text-blue-600" : "text-slate-400"
-                  }`}
-                />
-                {item.label}
-              </span>
-              {item.badge !== undefined && (
-                <span
-                  className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
-                    item.badgeAlert
-                      ? "bg-amber-100 text-amber-800"
-                      : isActive
-                        ? "bg-blue-100 text-blue-700"
-                        : "bg-slate-100 text-slate-600"
+              <div>
+                <div className="text-sm font-medium">{item.label}</div>
+                <div
+                  className={`text-xs ${
+                    isActive ? "text-indigo-100" : "text-slate-400"
                   }`}
                 >
-                  {item.badge}
+                  {item.subtitle}
+                </div>
+              </div>
+              {badge !== null && (
+                <span
+                  className={`text-xs font-semibold px-2 py-0.5 rounded-full ${
+                    isActive
+                      ? "bg-white/20 text-white"
+                      : item.id === "inventory"
+                        ? "bg-amber-500/20 text-amber-300"
+                        : "bg-slate-800 text-slate-300"
+                  }`}
+                >
+                  {badge}
                 </span>
               )}
             </button>
           );
         })}
       </nav>
-
-      <div className="border-t border-slate-200 p-4">
-        <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-          <div className="flex items-center justify-between">
-            <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
-              <Activity className="h-3.5 w-3.5 text-slate-500" />
-              Engine Status
-            </span>
-            <button
-              type="button"
-              onClick={onRefreshHealth}
-              title="Refresh engine status"
-              className="rounded p-1 text-slate-400 hover:bg-slate-200 hover:text-slate-700"
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
-            </button>
-          </div>
-
-          <div className="mt-2 flex items-center gap-2">
-            <span
-              className={`h-2.5 w-2.5 rounded-full ${
-                isHealthy ? "bg-emerald-500" : "bg-rose-500"
-              }`}
-            />
-            <span
-              className={`text-xs font-medium ${
-                isHealthy ? "text-emerald-700" : "text-rose-700"
-              }`}
-            >
-              {isHealthy ? "API & SQLite Connected" : "Backend Offline"}
-            </span>
-          </div>
-
-          {health && (
-            <p className="mt-1.5 text-[11px] text-slate-500">
-              v{health.version} · DB: {health.database_status}
-            </p>
-          )}
-        </div>
-      </div>
     </aside>
   );
-}
+};

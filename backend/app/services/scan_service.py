@@ -43,6 +43,11 @@ class ScanService:
             )
         )
 
+        scan_config = dict(source.config_json or {})
+        scan_config["ignore_patterns"] = list(source.ignore_patterns_json or [])
+        scan_config["max_depth"] = source.max_depth
+        scan_config["max_file_size_bytes"] = source.max_file_size_bytes
+
         asset_batch: list[DiscoveredAssetDTO] = []
         error_batch: list[DiscoveryErrorDTO] = []
         seen_paths: set[str] = set()
@@ -54,7 +59,7 @@ class ScanService:
         source_unavailable = False
 
         try:
-            for item in connector.discover(source.config_json):
+            for item in connector.discover(scan_config):
                 if isinstance(item, DiscoveredAssetDTO):
                     asset_batch.append(item)
                     seen_paths.add(item.canonical_path)

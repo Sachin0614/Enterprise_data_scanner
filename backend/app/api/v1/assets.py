@@ -6,6 +6,8 @@ from app.schemas.asset import (
     AssetDetailResponse,
     AssetInventorySummary,
     AssetSummaryResponse,
+    AssetTriageUpdateRequest,
+    DuplicateGroupResponse,
 )
 from app.schemas.common import PaginatedResponse
 from app.services.asset_service import AssetService
@@ -21,6 +23,21 @@ def get_inventory_summary(
     return AssetService(db).get_summary(source_id=source_id)
 
 
+@router.get("/duplicates", response_model=PaginatedResponse[DuplicateGroupResponse])
+def list_duplicate_groups(
+    source_id: str | None = None,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=25, ge=1, le=200),
+    db: Session = Depends(get_db),
+) -> PaginatedResponse[DuplicateGroupResponse]:
+    items, total = AssetService(db).list_duplicate_groups(
+        source_id=source_id,
+        page=page,
+        page_size=page_size,
+    )
+    return PaginatedResponse(items=items, total=total, page=page, page_size=page_size)
+
+
 @router.get("", response_model=PaginatedResponse[AssetSummaryResponse])
 def list_assets(
     search: str | None = None,
@@ -28,6 +45,8 @@ def list_assets(
     category: str | None = None,
     is_supported: bool | None = None,
     discovery_status: str | None = None,
+    triage_status: str | None = None,
+    content_sha256: str | None = None,
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=25, ge=1, le=200),
     db: Session = Depends(get_db),
@@ -38,6 +57,8 @@ def list_assets(
         category=category,
         is_supported=is_supported,
         discovery_status=discovery_status,
+        triage_status=triage_status,
+        content_sha256=content_sha256,
         page=page,
         page_size=page_size,
     )
@@ -47,3 +68,12 @@ def list_assets(
 @router.get("/{asset_id}", response_model=AssetDetailResponse)
 def get_asset_detail(asset_id: str, db: Session = Depends(get_db)) -> AssetDetailResponse:
     return AssetService(db).get_asset_detail(asset_id)
+
+
+@router.patch("/{asset_id}/triage", response_model=AssetDetailResponse)
+def update_asset_triage(
+    asset_id: str,
+    payload: AssetTriageUpdateRequest,
+    db: Session = Depends(get_db),
+) -> AssetDetailResponse:
+    return AssetService(db).update_triage(asset_id, payload)

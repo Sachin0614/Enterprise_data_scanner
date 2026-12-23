@@ -6,6 +6,7 @@ from app.schemas.scan import ScanRunResponse
 from app.schemas.source import (
     SourceCreateRequest,
     SourceResponse,
+    SourceRulesUpdateRequest,
     SourceValidateRequest,
     SourceValidationResponse,
 )
@@ -44,6 +45,15 @@ def list_sources(
 @router.get("/{source_id}", response_model=SourceResponse)
 def get_source(source_id: str, db: Session = Depends(get_db)) -> SourceResponse:
     return SourceService(db).get_source(source_id)
+
+
+@router.put("/{source_id}/rules", response_model=SourceResponse)
+def update_source_rules(
+    source_id: str,
+    payload: SourceRulesUpdateRequest,
+    db: Session = Depends(get_db),
+) -> SourceResponse:
+    return SourceService(db).update_rules(source_id, payload)
 
 
 @router.delete("/{source_id}", status_code=status.HTTP_204_NO_CONTENT)

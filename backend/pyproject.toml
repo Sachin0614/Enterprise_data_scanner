@@ -1,0 +1,10 @@
+[project]
+name = "enterprise-data-scanner-backend"
+version = "0.1.0"
+description = "Standalone Local-First Enterprise Data Recovery & Scanning Engine"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "-v --tb=short"

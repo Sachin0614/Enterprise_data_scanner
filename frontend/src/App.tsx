@@ -1,9 +1,15 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { apiClient } from "./api/client";
+import { installApiKeyFetchInterceptor } from "./api/phase4_5Client";
 import { AddSourceModal } from "./components/AddSourceModal";
 import { AssetMetadataDrawer } from "./components/AssetMetadataDrawer";
 import { AssetsTable, type AssetFilterState } from "./components/AssetsTable";
+import { ComplianceRiskView } from "./components/ComplianceRiskView";
+import { ContentSearchView } from "./components/ContentSearchView";
 import { DuplicatesPanel } from "./components/DuplicatesPanel";
+import { JobsAndReportsView } from "./components/JobsAndReportsView";
+import { NetworkIntegrationsView } from "./components/NetworkIntegrationsView";
+import { RecoveryExecutionView } from "./components/RecoveryExecutionView";
 import { RecoveryPanel } from "./components/RecoveryPanel";
 import { ScanHistoryPanel } from "./components/ScanHistoryPanel";
 import { Sidebar, type NavTab } from "./components/Sidebar";
@@ -20,11 +26,14 @@ import type {
   SourceResponse,
 } from "./types/api";
 
+installApiKeyFetchInterceptor();
+
 const PAGE_SIZE = 25;
 
 export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<NavTab>("inventory");
   const [selectedSourceId, setSelectedSourceId] = useState<string>("");
+  const [refreshNonce, setRefreshNonce] = useState<number>(0);
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
 
@@ -202,6 +211,11 @@ export const App: React.FC = () => {
     loadScans,
   ]);
 
+  const handleManualRefresh = async () => {
+    await refreshAll();
+    setRefreshNonce((n) => n + 1);
+  };
+
   useEffect(() => {
     loadSourcesAndSummary();
   }, [loadSourcesAndSummary]);
@@ -221,9 +235,15 @@ export const App: React.FC = () => {
   }, [activeTab, loadDuplicates, loadRecovery, loadScans]);
 
   useEffect(() => {
-    // Keep recovery badge fresh on mount / source change
     loadRecovery();
   }, [loadRecovery]);
+
+  const handleSelectTab = (tab: NavTab) => {
+    setActiveTab(tab);
+    if (tab === "recovery") {
+      void loadRecovery();
+    }
+  };
 
   const handleScanSource = async (sourceId: string) => {
     setScanningSourceId(sourceId);
@@ -235,6 +255,7 @@ export const App: React.FC = () => {
         text: `Scan finished (${run.status}): ${run.total_discovered.toLocaleString()} discovered, ${run.error_count} errors.`,
       });
       await refreshAll();
+      setRefreshNonce((n) => n + 1);
     } catch (err) {
       setBanner({
         type: "error",
@@ -254,6 +275,7 @@ export const App: React.FC = () => {
       }
       setBanner({ type: "info", text: "Source deleted successfully." });
       await refreshAll();
+      setRefreshNonce((n) => n + 1);
     } catch (err) {
       setBanner({
         type: "error",
@@ -296,10 +318,10 @@ export const App: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-slate-100 text-slate-900 flex">
+    <div className="h-screen overflow-hidden bg-slate-100 text-slate-900 flex">
       <Sidebar
         activeTab={activeTab}
-        onSelectTab={setActiveTab}
+        onSelectTab={handleSelectTab}
         counts={{
           sources: sources.length,
           flagged: summary?.flagged_assets ?? 0,
@@ -308,8 +330,8 @@ export const App: React.FC = () => {
         }}
       />
 
-      <div className="flex-1 flex flex-col min-w-0">
-        <header className="bg-white border-b border-slate-200 px-6 py-4 flex flex-wrap items-center justify-between gap-4">
+      <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
+        <header className="shrink-0 bg-white border-b border-slate-200 px-6 py-4 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <label className="text-xs font-semibold uppercase tracking-wider text-slate-500">
               Scope
@@ -332,10 +354,10 @@ export const App: React.FC = () => {
             </select>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => refreshAll()}
+              onClick={() => void handleManualRefresh()}
               className="px-3.5 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50"
             >
               Refresh
@@ -350,91 +372,156 @@ export const App: React.FC = () => {
           </div>
         </header>
 
-        <main className="flex-1 p-6 space-y-6 max-w-7xl w-full mx-auto">
-          {banner && (
-            <div
-              className={`rounded-xl px-4 py-3 text-sm flex items-center justify-between border ${
-                banner.type === "error"
-                  ? "bg-rose-50 border-rose-200 text-rose-800"
-                  : "bg-indigo-50 border-indigo-200 text-indigo-900"
-              }`}
-            >
-              <span>{banner.text}</span>
-              <button
-                type="button"
-                onClick={() => setBanner(null)}
-                className="text-xs font-semibold opacity-70 hover:opacity-100 ml-4"
+        <main className="flex-1 overflow-y-auto overscroll-contain p-6">
+          <div className="space-y-6 max-w-7xl w-full mx-auto">
+            {banner && (
+              <div
+                className={`rounded-xl px-4 py-3 text-sm flex items-center justify-between border ${
+                  banner.type === "error"
+                    ? "bg-rose-50 border-rose-200 text-rose-800"
+                    : "bg-indigo-50 border-indigo-200 text-indigo-900"
+                }`}
               >
-                Dismiss
-              </button>
-            </div>
-          )}
+                <span>{banner.text}</span>
+                <button
+                  type="button"
+                  onClick={() => setBanner(null)}
+                  className="text-xs font-semibold opacity-70 hover:opacity-100 ml-4"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
 
-          <SummaryCards summary={summary} loading={summaryLoading} />
+            <SummaryCards summary={summary} loading={summaryLoading} />
 
-          {activeTab === "inventory" && (
-            <AssetsTable
-              items={assets}
-              total={assetsTotal}
-              page={assetsPage}
-              pageSize={PAGE_SIZE}
-              loading={assetsLoading}
-              filters={assetFilters}
-              onFiltersChange={(next) => {
-                setAssetFilters(next);
-                setAssetsPage(1);
-              }}
-              onPageChange={setAssetsPage}
-              onSelectAsset={setSelectedAssetId}
-            />
-          )}
+            {activeTab === "inventory" && (
+              <AssetsTable
+                items={assets}
+                total={assetsTotal}
+                page={assetsPage}
+                pageSize={PAGE_SIZE}
+                loading={assetsLoading}
+                filters={assetFilters}
+                onFiltersChange={(next) => {
+                  setAssetFilters(next);
+                  setAssetsPage(1);
+                }}
+                onPageChange={setAssetsPage}
+                onSelectAsset={setSelectedAssetId}
+              />
+            )}
 
-          {activeTab === "sources" && (
-            <SourcesPanel
-              sources={sources}
-              scanningSourceId={scanningSourceId}
-              onAddSourceClick={() => setAddModalOpen(true)}
-              onScanSource={handleScanSource}
-              onDeleteSource={handleDeleteSource}
-              onSourceUpdated={() => {
-                setBanner({ type: "info", text: "Source rules updated." });
-                loadSourcesAndSummary();
-              }}
-            />
-          )}
+            {activeTab === "sources" && (
+              <SourcesPanel
+                sources={sources}
+                scanningSourceId={scanningSourceId}
+                onAddSourceClick={() => setAddModalOpen(true)}
+                onScanSource={handleScanSource}
+                onDeleteSource={handleDeleteSource}
+                onSourceUpdated={() => {
+                  setBanner({ type: "info", text: "Source rules updated." });
+                  loadSourcesAndSummary();
+                }}
+              />
+            )}
 
-          {activeTab === "duplicates" && (
-            <DuplicatesPanel
-              groups={dupGroups}
-              total={dupTotal}
-              page={dupPage}
-              pageSize={20}
-              loading={dupLoading}
-              onPageChange={setDupPage}
-              onSelectAsset={setSelectedAssetId}
-            />
-          )}
+            {activeTab === "duplicates" && (
+              <DuplicatesPanel
+                groups={dupGroups}
+                total={dupTotal}
+                page={dupPage}
+                pageSize={20}
+                loading={dupLoading}
+                onPageChange={setDupPage}
+                onSelectAsset={setSelectedAssetId}
+              />
+            )}
 
-          {activeTab === "recovery" && (
-            <RecoveryPanel
-              items={recoveryItems}
-              total={recoveryTotal}
-              loading={recoveryLoading}
-              sourceIdFilter={selectedSourceId}
-              statusFilter={recoveryStatusFilter}
-              onStatusFilterChange={setRecoveryStatusFilter}
-              onUpdateStatus={handleUpdateRecoveryStatus}
-              onDeleteItem={handleDeleteRecoveryItem}
-            />
-          )}
+            {activeTab === "recovery" && (
+              <div className="space-y-4">
+                <div className="flex items-center justify-between rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs text-emerald-900">
+                  <span>
+                    Ready to dry-run or execute queued recovery items with
+                    SHA-256 verification?
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("recovery_execution")}
+                    className="rounded-md bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-700"
+                  >
+                    Open Execution &amp; Audit Engine
+                  </button>
+                </div>
+                <RecoveryPanel
+                  items={recoveryItems}
+                  total={recoveryTotal}
+                  loading={recoveryLoading}
+                  sourceIdFilter={selectedSourceId}
+                  statusFilter={recoveryStatusFilter}
+                  onStatusFilterChange={setRecoveryStatusFilter}
+                  onUpdateStatus={handleUpdateRecoveryStatus}
+                  onDeleteItem={handleDeleteRecoveryItem}
+                />
+              </div>
+            )}
 
-          {activeTab === "scans" && (
-            <ScanHistoryPanel
-              scans={scans}
-              errors={scanErrors}
-              loading={scansLoading}
-            />
-          )}
+            {activeTab === "scans" && (
+              <ScanHistoryPanel
+                scans={scans}
+                errors={scanErrors}
+                loading={scansLoading}
+              />
+            )}
+
+            {activeTab === "content_search" && (
+              <ContentSearchView
+                key={`content-${refreshNonce}`}
+                sources={sources}
+              />
+            )}
+
+            {activeTab === "compliance_risk" && (
+              <ComplianceRiskView
+                key={`compliance-${refreshNonce}`}
+                sources={sources}
+                initialSourceId={selectedSourceId}
+                onQuarantineQueued={() => {
+                  void loadRecovery();
+                  void loadSourcesAndSummary();
+                }}
+              />
+            )}
+
+            {activeTab === "recovery_execution" && (
+              <RecoveryExecutionView
+                key={`exec-${refreshNonce}`}
+                sources={sources}
+              />
+            )}
+
+            {activeTab === "jobs_reports" && (
+              <JobsAndReportsView
+                key={`jobs-${refreshNonce}`}
+                sources={sources}
+                initialSourceId={selectedSourceId}
+                onJobCompleted={() => {
+                  void refreshAll();
+                }}
+              />
+            )}
+
+            {activeTab === "network_integrations" && (
+              <NetworkIntegrationsView
+                key={`net-${refreshNonce}`}
+                sources={sources}
+                onSourceChanged={() => {
+                  void refreshAll();
+                  setRefreshNonce((n) => n + 1);
+                }}
+              />
+            )}
+          </div>
         </main>
       </div>
 
@@ -447,6 +534,7 @@ export const App: React.FC = () => {
             text: `Source "${created.name}" registered. Click Run Scan to index files.`,
           });
           await loadSourcesAndSummary();
+          setRefreshNonce((n) => n + 1);
           setActiveTab("sources");
         }}
       />

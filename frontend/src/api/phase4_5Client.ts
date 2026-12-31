@@ -27,7 +27,7 @@ export function getBackendOrigin(): string {
     return envUrl.replace(/\/api\/v1\/?$/, "").replace(/\/+$/, "");
   }
   if (typeof window !== "undefined" && window.location.port === "5173") {
-    return "[http://127.0.0.1:8000](http://127.0.0.1:8000)";
+    return "http://127.0.0.1:8000";
   }
   return "";
 }

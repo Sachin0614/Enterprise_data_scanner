@@ -17,17 +17,25 @@ import type {
   SourceValidationResponse,
 } from "../types/api";
 
-const rawBase = (
-  import.meta.env.VITE_API_BASE_URL ?? "http://127.0.0.1:8000/api/v1"
-)
-  .trim()
-  .replace(/\/+$/, "");
+function getApiBase(): string {
+  const envUrl = (
+    import.meta.env.VITE_API_BASE_URL as string | undefined
+  )?.trim();
+  if (envUrl) {
+    const clean = envUrl.replace(/\/+$/, "");
+    return clean.endsWith("/api/v1") ? clean : `${clean}/api/v1`;
+  }
+  if (typeof window !== "undefined" && window.location.port === "5173") {
+    return "http://127.0.0.1:8000/api/v1";
+  }
+  return "/api/v1";
+}
 
-export const API_BASE_URL = rawBase.endsWith("/api/v1")
-  ? rawBase
-  : `${rawBase}/api/v1`;
+export const API_BASE_URL = getApiBase();
 
-function buildQuery(params: Record<string, string | number | boolean | undefined | null>): string {
+function buildQuery(
+  params: Record<string, string | number | boolean | undefined | null>
+): string {
   const qs = new URLSearchParams();
   for (const [key, val] of Object.entries(params)) {
     if (val !== undefined && val !== null && val !== "") {
@@ -39,12 +47,20 @@ function buildQuery(params: Record<string, string | number | boolean | undefined
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers = new Headers(init?.headers);
+  if (!headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+  if (typeof window !== "undefined" && !headers.has("X-API-Key")) {
+    const apiKey = window.localStorage.getItem("eds_api_key")?.trim();
+    if (apiKey) {
+      headers.set("X-API-Key", apiKey);
+    }
+  }
+
   const res = await fetch(`${API_BASE_URL}${path}`, {
     ...init,
-    headers: {
-      "Content-Type": "application/json",
-      ...(init?.headers ?? {}),
-    },
+    headers,
   });
 
   if (!res.ok) {

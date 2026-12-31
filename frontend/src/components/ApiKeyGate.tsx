@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 
 const API_KEY_STORAGE = "eds_api_key";
+const SESSION_UNLOCK_FLAG = "eds_session_unlocked";
 
 type GateStatus = "checking" | "open" | "locked" | "authenticated" | "error";
 
@@ -49,6 +50,30 @@ function saveStoredKey(key: string): void {
 function clearStoredKey(): void {
   try {
     window.localStorage.removeItem(API_KEY_STORAGE);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function isSessionUnlocked(): boolean {
+  try {
+    return window.sessionStorage.getItem(SESSION_UNLOCK_FLAG) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function markSessionUnlocked(): void {
+  try {
+    window.sessionStorage.setItem(SESSION_UNLOCK_FLAG, "1");
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function clearSessionUnlocked(): void {
+  try {
+    window.sessionStorage.removeItem(SESSION_UNLOCK_FLAG);
   } catch {
     // ignore storage errors
   }
@@ -143,8 +168,17 @@ export default function ApiKeyGate({ children }: { children: ReactNode }) {
   const checkInitialAuth = useCallback(async () => {
     setStatus("checking");
     setErrorMsg("");
-    const saved = readStoredKey();
-    const result = await verifyKey(saved);
+
+    const candidate = isSessionUnlocked() ? readStoredKey() : "";
+    const result = await verifyKey(candidate);
+
+    if (!result.ok && result.status === "locked") {
+      clearSessionUnlocked();
+      if (candidate) {
+        clearStoredKey();
+      }
+    }
+
     setStatus(result.status);
     setRole(result.role);
     setErrorMsg(result.error);
@@ -169,6 +203,9 @@ export default function ApiKeyGate({ children }: { children: ReactNode }) {
 
     if (result.ok) {
       saveStoredKey(trimmed);
+      if (result.status === "authenticated") {
+        markSessionUnlocked();
+      }
       setStatus(result.status);
       setRole(result.role);
       setKeyInput("");
@@ -182,6 +219,7 @@ export default function ApiKeyGate({ children }: { children: ReactNode }) {
 
   const handleLock = () => {
     clearStoredKey();
+    clearSessionUnlocked();
     setRole("");
     setKeyInput("");
     setShowKey(false);

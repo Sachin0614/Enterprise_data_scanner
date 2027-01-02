@@ -3,9 +3,211 @@
 @tailwind utilities;
 
 @layer base {
-  body {
-    @apply bg-slate-50 text-slate-900;
+  html,
+  body,
+  #root {
+    height: 100%;
   }
+
+  body {
+    @apply text-slate-900 antialiased;
+    background: #f4f7fb;
+  }
+}
+
+/* Soft ambient enterprise canvas */
+.eds-canvas {
+  background:
+    radial-gradient(920px 380px at 8% -4%, rgba(37, 99, 235, 0.085), transparent 62%),
+    radial-gradient(760px 340px at 94% -6%, rgba(14, 165, 233, 0.075), transparent 60%),
+    linear-gradient(180deg, #f6f9fd 0%, #f1f5fa 100%);
+}
+
+/* Subtle 3D elevated glass card */
+.eds-card-3d {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.98) 0%, rgba(250, 252, 255, 0.96) 100%);
+  border: 1px solid rgba(203, 213, 225, 0.72);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    0 10px 26px -12px rgba(15, 23, 42, 0.12);
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.22s ease;
+}
+
+.eds-card-3d:hover {
+  border-color: rgba(147, 197, 253, 0.9);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.98),
+    0 4px 10px rgba(15, 23, 42, 0.05),
+    0 18px 34px -14px rgba(37, 99, 235, 0.18);
+}
+
+/* Interactive 3D tilt KPI card with cursor specular sheen */
+.eds-kpi-3d {
+  position: relative;
+  overflow: hidden;
+  transform-style: preserve-3d;
+  transform: perspective(900px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg))
+    translateY(var(--ty, 0px));
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.22s ease,
+    border-color 0.22s ease;
+  background: linear-gradient(160deg, #ffffff 0%, #f8fbff 100%);
+  border: 1px solid rgba(203, 213, 225, 0.78);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    inset 0 -1px 0 rgba(226, 232, 240, 0.5),
+    0 2px 4px rgba(15, 23, 42, 0.03),
+    0 12px 24px -14px rgba(15, 23, 42, 0.16);
+}
+
+.eds-kpi-3d::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.24s ease;
+  background: radial-gradient(
+    220px circle at var(--mx, 50%) var(--my, 0%),
+    rgba(255, 255, 255, 0.72),
+    rgba(59, 130, 246, 0.08) 42%,
+    transparent 70%
+  );
+}
+
+.eds-kpi-3d:hover {
+  --ty: -3px;
+  border-color: rgba(96, 165, 250, 0.72);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    0 8px 18px -6px rgba(15, 23, 42, 0.08),
+    0 20px 34px -16px rgba(37, 99, 235, 0.24);
+}
+
+.eds-kpi-3d:hover::before {
+  opacity: 1;
+}
+
+.eds-kpi-3d:active {
+  transform: perspective(900px) rotateX(0deg) rotateY(0deg) translateY(-1px) scale(0.99);
+}
+
+/* Tactile beveled primary button */
+.eds-btn-primary {
+  background: linear-gradient(180deg, #3b82f6 0%, #2563eb 55%, #1d4ed8 100%);
+  border: 1px solid #1d4ed8;
+  color: #ffffff;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 2px 4px rgba(37, 99, 235, 0.18),
+    0 8px 18px -8px rgba(37, 99, 235, 0.55);
+  transition: transform 0.14s ease, box-shadow 0.16s ease, filter 0.16s ease;
+}
+
+.eds-btn-primary:hover {
+  filter: brightness(1.04);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.34),
+    0 4px 10px rgba(37, 99, 235, 0.22),
+    0 12px 22px -10px rgba(37, 99, 235, 0.62);
+}
+
+.eds-btn-primary:active {
+  transform: translateY(1px);
+}
+
+/* Elevated secondary control */
+.eds-btn-surface {
+  background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+  border: 1px solid rgba(203, 213, 225, 0.9);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 1px 2px rgba(15, 23, 42, 0.04);
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.14s ease;
+}
+
+.eds-btn-surface:hover {
+  background: #ffffff;
+  border-color: #94a3b8;
+}
+
+.eds-btn-surface:active {
+  transform: translateY(1px);
+}
+
+/* Smooth glass sticky header */
+.eds-glass-header {
+  background: rgba(255, 255, 255, 0.86);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom: 1px solid rgba(226, 232, 240, 0.85);
+}
+
+/* Smooth panel entrance animation */
+@keyframes edsFadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.eds-fade-up {
+  animation: edsFadeUp 0.38s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Shimmer loading skeleton */
+@keyframes edsShimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.eds-shimmer {
+  background: linear-gradient(90deg, #e9eef6 25%, #f5f8fc 50%, #e9eef6 75%);
+  background-size: 200% 100%;
+  animation: edsShimmer 1.35s ease-in-out infinite;
+}
+
+/* Live subtle indicator pulse */
+@keyframes edsPulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.45);
+  }
+  50% {
+    box-shadow: 0 0 0 5px rgba(16, 185, 129, 0);
+  }
+}
+
+.eds-live-dot {
+  animation: edsPulse 2.2s ease-in-out infinite;
+}
+
+/* Subtle dark tooltip card for Recharts */
+.eds-chart-tooltip {
+  background: rgba(6, 14, 31, 0.94);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  box-shadow: 0 14px 30px -10px rgba(6, 14, 31, 0.45);
+}
+
+/* Hide scrollbar on horizontal embed nav strip */
+.eds-no-scrollbar {
+  scrollbar-width: none;
+}
+
+.eds-no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
 /* Subtle enterprise scrollbars */
@@ -25,4 +227,16 @@
 
 ::-webkit-scrollbar-thumb:hover {
   background: #94a3b8;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .eds-kpi-3d,
+  .eds-card-3d,
+  .eds-fade-up,
+  .eds-shimmer,
+  .eds-live-dot {
+    animation: none !important;
+    transition: none !important;
+    transform: none !important;
+  }
 }

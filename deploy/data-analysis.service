@@ -1,5 +1,5 @@
 [Unit]
-Description=Enterprise Data Scanner FastAPI Backend
+Description=Enterprise AI Integration & Intelligence Platform - Scanner Backend
 After=network.target
 
 [Service]
@@ -8,19 +8,21 @@ User=data-analysis-deploy
 Group=data-analysis-deploy
 WorkingDirectory=/opt/data-analysis/backend
 EnvironmentFile=/opt/data-analysis/.env
-
-# Bind only to localhost; Nginx handles external traffic
-ExecStart=/opt/data-analysis/backend/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1 --proxy-headers
-
-# Resource limits (cgroups v2) - Cap Scanner at 1 vCPU & 1.5 GB RAM
-CPUQuota=100%
-MemoryHigh=1280M
-MemoryMax=1536M
-
+ExecStart=/opt/data-analysis/backend/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8001 --workers 1
 Restart=always
 RestartSec=5
+TimeoutStopSec=20
 StandardOutput=journal
 StandardError=journal
+SyslogIdentifier=data-analysis
+
+# Baseline systemd hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+# Add any external recovery target paths here if recovery execution writes outside /opt/data-analysis
+ReadWritePaths=/opt/data-analysis
 
 [Install]
 WantedBy=multi-user.target
